@@ -1,0 +1,10 @@
+# Rust build artifacts
+/target
+**/target
+
+# editor / OS
+*.rs.bk
+.DS_Store
+Thumbs.db
+
+# keep the ready-to-flash image (kat-adv-esp32s3.bin) tracked

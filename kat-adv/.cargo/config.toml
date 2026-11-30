@@ -1,0 +1,23 @@
+# Build config for the ESP32-S3 firmware. Applies when cargo is run from this
+# directory (cd kat-adv). The riscv32imc no_std oracle for kat-core is built
+# from the workspace root, which has no build-std, so the two don't collide.
+
+[build]
+target = "xtensa-esp32s3-none-elf"
+
+[target.xtensa-esp32s3-none-elf]
+# Absolute path to the esp GCC linker: the esp toolchain's bin dir is flaky on
+# PATH across WSL login shells, so pin it. (Version dir from the installed esp
+# toolchain; update if espup reinstalls a newer GCC.)
+linker = "/home/mob/.rustup/toolchains/esp/xtensa-esp-elf/esp-16.1.0_20260609/xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc"
+runner = "espflash flash --monitor"
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+  "-C", "link-arg=-Wl,-Tlinkall.x",
+]
+
+[unstable]
+build-std = ["core", "alloc"]
+
+[env]
+ESP_LOG = "info"

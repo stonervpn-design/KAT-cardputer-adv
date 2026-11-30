@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["kat-core"]
+# kat-adv is its own workspace (own .cargo/config build-std + release profile).
+exclude = ["kat-adv"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,15 @@
+[package]
+name = "kat-core"
+version = "0.1.0"
+edition = "2021"
+description = "KAT decoder/keystore core, no_std + alloc, for the Cardputer-ADV (ESP32-S3) port"
+license = "BSD-3-Clause"
+
+[lib]
+
+[dependencies]
+
+[features]
+# host build with std (for running KAT's own unit tests unchanged)
+default = []
+std = []

@@ -1,0 +1,53 @@
+# Standalone workspace: the firmware needs its own build-std/.cargo config and
+# release profile, separate from kat-core's (which also builds for the riscv
+# no_std oracle). It path-depends on ../kat-core across the workspace boundary.
+[workspace]
+
+[package]
+name = "kat-adv"
+version = "0.1.0"
+edition = "2021"
+description = "KAT for the M5Stack Cardputer-ADV (ESP32-S3): esp-hal firmware wrapping kat-core"
+license = "BSD-3-Clause"
+
+[[bin]]
+name = "kat-adv"
+path = "src/main.rs"
+
+[dependencies]
+kat-core = { path = "../kat-core" }
+esp-hal = { version = "~1.2", features = ["esp32s3", "unstable"] }
+# esp-hal 1.2 provides the exception handler itself, so don't enable esp-backtrace's.
+esp-backtrace = { version = "0.17", features = ["esp32s3", "panic-handler", "println"] }
+esp-println = { version = "0.15", default-features = false, features = ["jtag-serial"] }
+esp-alloc = "0.8"
+embedded-hal = "1"
+embedded-hal-bus = "0.3"
+embedded-graphics = "0.8"
+mipidsi = "0.10"
+static_cell = "2"
+# Must match esp-hal 1.2.3's linker, which KEEPs section `.flash.appdesc` (0.6
+# emits there; 0.1/0.2 used `.rodata_desc.appdesc` → gc'd). Needs a chip feature.
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3"] }
+
+[profile.release]
+opt-level = "s"
+# `build-std` + fat LTO trips "failed to load bitcode of module esp_hal";
+# LTO off is fine for the firmware and much faster to iterate.
+lto = false
+codegen-units = 1
+debug = false
+overflow-checks = false
+
+[profile.dev]
+opt-level = "s"
+
+# The Xtensa LLVM backend (esp 1.97-nightly / LLVM 21) mis-selects a constant-pool
+# PCREL access in some kat-core decoders ("Cannot select XtensaISD::PCREL_WRAPPER").
+# opt-level 0 keeps it to one spot (renault_v4), fixed in source with black_box;
+# the decoders run at pulse rate so losing optimization here costs nothing.
+[profile.release.package.kat-core]
+opt-level = 2
+
+[profile.dev.package.kat-core]
+opt-level = 2
