@@ -584,6 +584,12 @@ fn collect(
     hz: u32,
 ) -> bool {
     let mut got = false;
+    // Mirror ProtocolRegistry::process_signal_stream (the proven round-trip path):
+    // reset -> feed the whole burst -> flush. Each RMT burst is one idle-bounded
+    // frame, so a clean slate per burst lets every decoder sync on it exactly as the
+    // round-trip does. Without this, stale state from a prior/partial burst (manual
+    // mode never switched presets, so it never reset) blocked all later decodes.
+    registry.reset();
     for i in 0..count {
         let code = data[i];
         let l1 = code.length1();
