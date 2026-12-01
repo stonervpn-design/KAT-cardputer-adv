@@ -334,6 +334,23 @@ impl Screen {
         self.t(2, Y_HINT, "` back", DIM);
     }
 
+    /// Fatal-panic screen: a red page naming the source file + line that panicked,
+    /// drawn straight to the LCD from the panic handler (no alloc, since the panic
+    /// may be an allocation failure). Replaces the silent FIFO-blocking "freeze".
+    pub fn fatal(&mut self, file: &str, line: u32) {
+        let _ = self.lcd.clear(Rgb565::new(12, 0, 0));
+        self.t(2, 4, "!! KAT PANIC !!", Rgb565::WHITE);
+        self.hline(18, Rgb565::WHITE);
+        // basename only (full paths are too wide for 240px)
+        let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+        self.t(2, 26, base, CYAN);
+        let mut buf = [0u8; 12];
+        self.t(2, 44, "line ", FG);
+        self.t(2 + 5 * CW, 44, u32_dec(line, &mut buf), CYAN);
+        self.t(2, 74, "power-cycle to reboot", DIM);
+        self.t(2, 90, "(photograph this screen)", DIM);
+    }
+
     /// Boot splash.
     pub fn splash(&mut self, sub: &str) {
         self.clear();
@@ -341,6 +358,21 @@ impl Screen {
         self.t(30, 62, "Keyfob Analysis Toolkit", FG);
         self.t(40, 88, sub, DIM);
     }
+}
+
+/// Format a u32 as decimal into a stack buffer (no alloc — safe in a panic handler).
+fn u32_dec(mut n: u32, buf: &mut [u8; 12]) -> &str {
+    if n == 0 {
+        buf[0] = b'0';
+        return core::str::from_utf8(&buf[..1]).unwrap_or("0");
+    }
+    let mut i = buf.len();
+    while n > 0 && i > 0 {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    core::str::from_utf8(&buf[i..]).unwrap_or("?")
 }
 
 /// Map an RSSI (dBm) to a bar width in px over a ~-110..-20 dBm range.

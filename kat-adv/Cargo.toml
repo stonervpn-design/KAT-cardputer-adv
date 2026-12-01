@@ -17,8 +17,10 @@ path = "src/main.rs"
 [dependencies]
 kat-core = { path = "../kat-core" }
 esp-hal = { version = "~1.2", features = ["esp32s3", "unstable"] }
-# esp-hal 1.2 provides the exception handler itself, so don't enable esp-backtrace's.
-esp-backtrace = { version = "0.17", features = ["esp32s3", "panic-handler", "println"] }
+# esp-hal 1.2 provides the exception handler itself. We define our own #[panic_handler]
+# (draws the panic file:line to the TFT instead of a FIFO-blocking backtrace that looks
+# like a freeze), so DON'T enable esp-backtrace's panic-handler.
+esp-backtrace = { version = "0.17", features = ["esp32s3", "println"] }
 esp-println = { version = "0.15", default-features = false, features = ["jtag-serial"] }
 esp-alloc = "0.8"
 embedded-hal = "1"

@@ -56,7 +56,7 @@ use kat_core::{
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-const HEAP_SIZE: usize = 64 * 1024;
+const HEAP_SIZE: usize = 220 * 1024; // 155 decoders each buffer pulses; 64K OOM'd (froze)
 const MAX_CAPTURES: usize = 40;
 
 /// Selectable bands (Hz, label) — KAT's common key-fob frequencies.
@@ -282,6 +282,28 @@ fn matches(c: &Capture, f: &str) -> bool {
     false
 }
 
+/// Raw pointer to the LCD for the panic handler (set once in main, after Screen::new).
+static mut PANIC_SCREEN: *mut Screen = core::ptr::null_mut();
+
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    let (file, line) = match info.location() {
+        Some(l) => (l.file(), l.line()),
+        None => ("unknown", 0),
+    };
+    // SAFETY: the panic handler runs only after normal execution has stopped, so there
+    // is no concurrent &mut to the screen. The pointer is set once and never cleared.
+    unsafe {
+        let p = PANIC_SCREEN;
+        if !p.is_null() {
+            (*p).fatal(file, line);
+        }
+    }
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
 #[main]
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
@@ -355,6 +377,13 @@ fn main() -> ! {
     // Display on SPI2.
     let mut screen =
         Screen::new(p.SPI2, p.GPIO36, p.GPIO35, p.GPIO37, p.GPIO34, p.GPIO33, p.GPIO38);
+    // Give the panic handler a handle to the LCD so a panic shows file:line on screen
+    // instead of hanging in esp-backtrace's FIFO-blocked backtrace print (a "freeze").
+    // `screen` lives for the rest of main() (which never returns), so the pointer stays
+    // valid; the panic handler only dereferences it once execution has already stopped.
+    unsafe {
+        PANIC_SCREEN = &mut screen as *mut Screen;
+    }
     screen.splash(&format!("{n_decoders} proto \u{b7} {board} v{version:02X}"));
 
     // Keyboard on I2C0.
