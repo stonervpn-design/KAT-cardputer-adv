@@ -101,8 +101,11 @@ const DEFAULT_PRESET: usize = 7; // FM476 (the preset proven to decode on this b
 /// AM650 gates/fobs, FM476 Kia, F4 Ford, F3 PSA, F2 Mazda, Honda1 Honda, FM20K Merc).
 /// Ordered by commonness so frequent protocols land first. Must cover EVERY preset any
 /// protocol declares in info.rs, or that protocol can never be sliced/decoded.
-const AUTO_SCAN: [usize; 10] = [0, 7, 8, 6, 5, 4, 3, 9, 1, 2];
-// AM650, FM476, F4, F3, F2, Honda1, FM12K, FM20K, AM270, FM238
+const AUTO_SCAN: [usize; 10] = [7, 0, 8, 6, 5, 4, 9, 3, 1, 2];
+// FM476, AM650, F4, F3, F2, Honda1, FM20K, FM12K, AM270, FM238
+// Ordered so the modulations most car fobs / gates use are tried first: a single
+// short press (really a burst of repeated frames) decodes within the first couple
+// of presets instead of needing a long hold to reach the right one.
 /// Auto AM/FM dwell (receive bursts per preset) before advancing, while a carrier
 /// is present: short, so all four presets are tried against the remote's repeating
 /// frames within ~1 s of holding it.
@@ -326,8 +329,10 @@ fn main() -> ! {
     //            guaranteed on the HAT).
     // Probe the Hydra CS first; if nothing answers, switch to the HAT wiring.
     let spi = Spi::new(
+        // 4 MHz: CC1101 handles up to 6.5 MHz single-access; faster preset writes and
+        // RSSI/strobe reads make the auto modulation-cycle sweep presets much quicker.
         p.SPI3,
-        SpiConfig::default().with_frequency(Rate::from_mhz(1)).with_mode(Mode::_0),
+        SpiConfig::default().with_frequency(Rate::from_mhz(4)).with_mode(Mode::_0),
     )
     .unwrap()
     .with_sck(p.GPIO40)
@@ -440,7 +445,7 @@ fn main() -> ! {
     // We append every read while the carrier is up, then decode the WHOLE stream with
     // process_signal_stream when it drops — exactly the proven round-trip path.
     let mut acc: Vec<LevelDuration> = Vec::with_capacity(4096);
-    const ACC_MAX: usize = 1200; // decode/advance every ~1200 pulses: many frames, snappy
+    const ACC_MAX: usize = 320; // small chunk = fast preset cycling (~1 RMT read, 2-3 frames)
 
     loop {
         if dirty {
@@ -508,6 +513,17 @@ fn main() -> ! {
                 let rssi = radio.rssi_dbm();
                 if rssi >= SQUELCH_DBM {
                     // --- Carrier present: grab a burst and try to decode it. ---
+                    // New press after a real release (not a brief inter-frame gap):
+                    // restart the auto sweep at the most-common preset so every press
+                    // begins at FM476 and sweeps consistently, instead of starting on
+                    // whatever random preset the previous press left us cycled to.
+                    if app.auto && app.idle_ticks > 25 {
+                        app.auto_i = 0;
+                        app.rx_preset = AUTO_SCAN[0];
+                        arm_mod(&mut radio, &app);
+                        acc.clear();
+                    }
+                    app.idle_ticks = 0;
                     for x in data.iter_mut() {
                         *x = PulseCode::default();
                     }
