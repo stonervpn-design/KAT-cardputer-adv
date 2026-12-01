@@ -349,7 +349,7 @@ fn main() -> ! {
     // Keyboard on I2C0.
     let mut kb = keyboard::Keyboard::new(p.I2C0, p.GPIO8, p.GPIO9);
 
-    let mut data = [PulseCode::default(); 512]; // headroom for long frames (Nice/Somfy/StarLine)
+    let mut data = [PulseCode::default(); 256]; // proven size; RMT RX via rx_wrap
 
     let mut app = App {
         captures: Vec::new(),
@@ -483,8 +483,9 @@ fn main() -> ! {
                     if count > app.rx_pmax {
                         app.rx_pmax = count;
                     }
-                    println!("rx {} {}dBm p{} max{} #{} CARRIER",
-                        PRESETS[app.rx_preset].name, rssi, count, app.rx_pmax, app.rx_bursts);
+                    // NOTE: no per-burst println here — with no USB serial host
+                    // draining the JTAG-serial FIFO it blocks when full and freezes
+                    // the device. Standalone firmware must not print in the hot loop.
                     if collect(&mut app, &mut registry, &data, count, hz) {
                         app.switch_ctr = 0;
                         dirty = true; // a capture arrived: full redraw to show it
@@ -563,10 +564,8 @@ fn collect(
 fn ingest(app: &mut App, decs: Vec<Decode>) -> bool {
     let mut added = false;
     for (name, sig) in decs {
-        println!(
-            "DECODE {name} data=0x{:X} bits={} sn={:?} btn={:?} cnt={:?}",
-            sig.data, sig.data_count_bit, sig.serial, sig.button, sig.counter
-        );
+        // (no serial println per decode — see the hot-loop note above; a flood of
+        // decodes with no host reading would block the JTAG-serial FIFO.)
         let id = app.next_id;
         let before = app.captures.len();
         app.push(Capture {
