@@ -493,6 +493,24 @@ impl ProtocolRegistry {
         out
     }
 
+    /// End-of-burst flush: some decoders (PSA, Fiat V1/V2, Mercedes V1, Renault V1,
+    /// Chevrolet V0, VW, several Kia/Lexus/Opel/Isuzu …) only emit their decoded
+    /// frame on `flush()`, not on `feed()`. A live receiver must call this after
+    /// each burst or those protocols never surface.
+    pub fn flush(&mut self) -> Vec<Decode> {
+        let mut out = Vec::new();
+        for d in self.decoders.iter_mut() {
+            if let Some(sig) = d.flush() {
+                let name = sig
+                    .protocol_display_name
+                    .clone()
+                    .unwrap_or_else(|| d.name().to_string());
+                out.push((name, sig));
+            }
+        }
+        out
+    }
+
     pub fn reset(&mut self) {
         for d in self.decoders.iter_mut() {
             d.reset();

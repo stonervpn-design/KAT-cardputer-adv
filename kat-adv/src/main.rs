@@ -108,7 +108,7 @@ const AUTO_DWELL_FAST: u32 = 2;
 /// otherwise a 2-FSK preset's slicer floods the RMT with continuous noise (p256),
 /// drowning the decoders and stalling the loop. We only grab+decode a burst when a
 /// real carrier is present (a remote held nearby), and stay responsive otherwise.
-const SQUELCH_DBM: i32 = -80;
+const SQUELCH_DBM: i32 = -85;
 
 type RxChan = esp_hal::rmt::Channel<'static, esp_hal::Blocking, esp_hal::rmt::Rx>;
 
@@ -349,7 +349,7 @@ fn main() -> ! {
     // Keyboard on I2C0.
     let mut kb = keyboard::Keyboard::new(p.I2C0, p.GPIO8, p.GPIO9);
 
-    let mut data = [PulseCode::default(); 256];
+    let mut data = [PulseCode::default(); 512]; // headroom for long frames (Nice/Somfy/StarLine)
 
     let mut app = App {
         captures: Vec::new(),
@@ -553,7 +553,8 @@ fn collect(
         got |= ingest(app, registry.feed(matches!(code.level2(), Level::High), l2 as u32, hz));
     }
     if count > 0 {
-        got |= ingest(app, registry.feed(false, 30_000, hz)); // terminating-gap flush
+        got |= ingest(app, registry.feed(false, 30_000, hz)); // terminating gap
+        got |= ingest(app, registry.flush()); // emit flush-only protocols (PSA/Fiat/Merc/…)
     }
     got
 }
