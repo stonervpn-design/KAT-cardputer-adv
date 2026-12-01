@@ -51,7 +51,7 @@ use esp_println::println;
 
 use kat_core::{
     protocols::{Decode, DecodedSignal, ProtocolDecoder, ProtocolRegistry},
-    radio::preset::{AM270, AM650, F2, F3, FM12K, FM238, FM476, HONDA1},
+    radio::preset::{AM270, AM650, F2, F3, F4, FM12K, FM238, FM476, HONDA1},
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -81,7 +81,7 @@ struct Preset {
     name: &'static str,
     regs: &'static [u8],
 }
-const PRESETS: [Preset; 8] = [
+const PRESETS: [Preset; 9] = [
     Preset { name: "AM650", regs: AM650.registers },
     Preset { name: "AM270", regs: AM270.registers },
     Preset { name: "FM238", regs: FM238.registers },
@@ -90,12 +90,16 @@ const PRESETS: [Preset; 8] = [
     Preset { name: "F2", regs: F2.registers },
     Preset { name: "F3", regs: F3.registers },
     Preset { name: "FM476", regs: FM476.registers },
+    Preset { name: "F4", regs: F4.registers },
 ];
 const DEFAULT_PRESET: usize = 7; // FM476 (the preset proven to decode on this board)
 
-/// Presets auto-cycled in Auto AM/FM mode. Starts on FM476 — the only preset
-/// proven to decode on this hardware — then the OOK pair, then narrow FSK.
-const AUTO_SCAN: [usize; 4] = [7, 0, 1, 2]; // FM476, AM650, AM270, FM238
+/// Presets auto-cycled in Auto AM/FM mode — ALL of them, so a held remote of any
+/// modulation/deviation is tried against the right demod (protocols need a spread:
+/// AM650 gates/fobs, FM476 Kia, F4 Ford, F3 PSA, F2 Mazda, Honda1 Honda, …).
+/// Ordered by commonness so frequent protocols land first.
+const AUTO_SCAN: [usize; 9] = [0, 7, 8, 6, 5, 4, 3, 1, 2];
+// AM650, FM476, F4, F3, F2, Honda1, FM12K, AM270, FM238
 /// Auto AM/FM dwell (receive bursts per preset) before advancing, while a carrier
 /// is present: short, so all four presets are tried against the remote's repeating
 /// frames within ~1 s of holding it.
