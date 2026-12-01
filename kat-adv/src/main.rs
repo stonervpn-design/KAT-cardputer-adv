@@ -279,7 +279,14 @@ fn main() -> ! {
     let n_decoders = registry.names().len();
     println!("decoders: {n_decoders}");
 
-    // CC1101 on SPI3.
+    // ---- CC1101 bring-up with board auto-detect ----
+    // The Hydra RF module and the M5Stack "CAP CC1101 & NFC" HAT (SKU U219) share
+    // the SPI bus (SCK40 / MOSI14 / MISO39) but wire CS and GDO0 differently:
+    //   Hydra  : CS = GPIO13, GDO0 = GPIO5
+    //   M5 CAP : CS = GPIO5,  GDO0 = GPIO15, and an RF band switch RF_SW0 on GPIO13
+    //            (high = 433 MHz; RF_SW1 isn't MCU-wired, so only the 433 band is
+    //            guaranteed on the HAT).
+    // Probe the Hydra CS first; if nothing answers, switch to the HAT wiring.
     let spi = Spi::new(
         p.SPI3,
         SpiConfig::default().with_frequency(Rate::from_mhz(1)).with_mode(Mode::_0),
@@ -288,28 +295,54 @@ fn main() -> ! {
     .with_sck(p.GPIO40)
     .with_mosi(p.GPIO14)
     .with_miso(p.GPIO39);
-    let cs = Output::new(p.GPIO13, Level::High, OutputConfig::default());
-    let mut radio = cc1101::Cc1101::new(spi, cs);
-    radio.reset(|us| delay.delay_micros(us));
-    let version = radio.version();
-    println!("CC1101 version=0x{version:02X}");
-    let cc_ok = version == 0x14 || version == 0x04 || version == 0x17;
 
-    // Display on SPI2.
-    let mut screen =
-        Screen::new(p.SPI2, p.GPIO36, p.GPIO35, p.GPIO37, p.GPIO34, p.GPIO33, p.GPIO38);
-    screen.splash(&format!("{n_decoders} protocols  \u{b7}  CC1101 v{version:02X}"));
-
-    // Keyboard on I2C0.
-    let mut kb = keyboard::Keyboard::new(p.I2C0, p.GPIO8, p.GPIO9);
-
-    // RMT RX on GDO0 (GPIO5), 1 µs ticks.
     let rmt = Rmt::new(p.RMT, Rate::from_mhz(80)).unwrap();
     let rx_cfg = RxChannelConfig::default()
         .with_clk_divider(80)
         .with_idle_threshold(12_000)
         .with_filter_threshold(20);
-    let mut channel: RxChan = rmt.channel4.configure_rx(&rx_cfg).unwrap().with_pin(p.GPIO5);
+
+    let is_cc = |v: u8| v == 0x14 || v == 0x04 || v == 0x17;
+
+    // Probe 1: Hydra (CS = GPIO13, GDO0 = GPIO5).
+    let mut radio = cc1101::Cc1101::new(
+        spi,
+        Output::new(p.GPIO13, Level::High, OutputConfig::default()),
+    );
+    radio.reset(|us| delay.delay_micros(us));
+    let v_hydra = radio.version();
+
+    let (mut radio, mut channel, version, board) = if is_cc(v_hydra) {
+        let ch: RxChan = rmt.channel4.configure_rx(&rx_cfg).unwrap().with_pin(p.GPIO5);
+        (radio, ch, v_hydra, "Hydra")
+    } else {
+        // Probe 2: M5Stack CAP HAT (CS = GPIO5, GDO0 = GPIO15, RF_SW0 = GPIO13).
+        let (spi, cs13) = radio.release();
+        core::mem::drop(cs13); // free GPIO13 for RF_SW0
+        let mut rfsw0 = Flex::new(unsafe { AnyPin::steal(13) });
+        rfsw0.set_output_enable(true);
+        rfsw0.set_high(); // RF_SW0 = 1 -> 433 MHz band
+        core::mem::forget(rfsw0); // hold it high for the session
+        let mut radio2 = cc1101::Cc1101::new(
+            spi,
+            Output::new(p.GPIO5, Level::High, OutputConfig::default()),
+        );
+        radio2.reset(|us| delay.delay_micros(us));
+        let v_hat = radio2.version();
+        let ch: RxChan = rmt.channel4.configure_rx(&rx_cfg).unwrap().with_pin(p.GPIO15);
+        (radio2, ch, v_hat, if is_cc(v_hat) { "M5CAP" } else { "none" })
+    };
+    println!("CC1101 board={board} version=0x{version:02X}");
+    let cc_ok = is_cc(version);
+
+    // Display on SPI2.
+    let mut screen =
+        Screen::new(p.SPI2, p.GPIO36, p.GPIO35, p.GPIO37, p.GPIO34, p.GPIO33, p.GPIO38);
+    screen.splash(&format!("{n_decoders} proto \u{b7} {board} v{version:02X}"));
+
+    // Keyboard on I2C0.
+    let mut kb = keyboard::Keyboard::new(p.I2C0, p.GPIO8, p.GPIO9);
+
     let mut data = [PulseCode::default(); 256];
 
     let mut app = App {

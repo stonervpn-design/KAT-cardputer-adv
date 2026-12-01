@@ -40,8 +40,21 @@ star and support the upstream **[KAT](https://github.com/KaraZajac/KAT)** first.
 ## Hardware
 
 - **M5Stack Cardputer-ADV** (ESP32-S3).
-- **CC1101** Sub-GHz module (e.g. the Hydra RF board): SPI SCK `GPIO40`,
-  MOSI `GPIO14`, MISO `GPIO39`, CS `GPIO13`, GDO0 `GPIO5`.
+- A **CC1101** Sub-GHz radio. The firmware **auto-detects** two boards at boot
+  (they share the SPI bus SCK `GPIO40` / MOSI `GPIO14` / MISO `GPIO39`):
+
+  | Board | CC1101 CS | GDO0 | Band switch |
+  |---|---|---|---|
+  | **Hydra RF module** | `GPIO13` | `GPIO5` | — |
+  | **M5Stack "CAP CC1101 & NFC"** (SKU U219) | `GPIO5` | `GPIO15` | `RF_SW0` = `GPIO13` |
+
+  The detected board is shown on the boot splash (`Hydra` / `M5CAP` / `none`).
+
+  **M5 CAP HAT notes:** it's driven on the **433 MHz** band (`RF_SW0`=high); its
+  `RF_SW1` isn't wired to an MCU GPIO, so other bands (315/868) aren't guaranteed.
+  The HAT's ST25R3916 **NFC** chip is not used (KAT is Sub-GHz only). If the HAT
+  isn't detected, its undocumented `POWER_EN` line may need asserting — open an
+  issue and we'll trace it from the schematic.
 - ST7789 LCD on SPI2, TCA8418 keyboard on I2C0.
 
 ## Flash it (ready-to-flash image)

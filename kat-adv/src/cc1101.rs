@@ -70,6 +70,12 @@ impl<SPI: SpiBus> Cc1101<SPI> {
         me
     }
 
+    /// Give back the SPI bus and CS pin (to re-probe with a different CS, e.g. the
+    /// M5Stack CAP HAT uses a different CC1101 CS than the Hydra module).
+    pub fn release(self) -> (SPI, Output<'static>) {
+        (self.spi, self.cs)
+    }
+
     #[inline]
     fn select(&mut self) {
         self.cs.set_low();
