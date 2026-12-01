@@ -536,6 +536,28 @@ fn main() -> ! {
                         acc.clear();
                     }
                     app.idle_ticks = 0;
+
+                    // CRITICAL: don't start the blocking RMT receive unless GDO0 is
+                    // actually toggling. A constant-amplitude FSK carrier demodulated by
+                    // an OOK preset (AM650/AM270) drives GDO0 to a STEADY level — the RMT
+                    // then waits forever for an idle gap that never comes and the watchdog
+                    // reboots ("reboots on capture"). If the line is steady, treat this
+                    // preset as wrong: in auto advance to the next, in manual just wait.
+                    if !gdo0_has_edges(&delay) {
+                        if app.auto {
+                            app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
+                            app.rx_preset = AUTO_SCAN[app.auto_i];
+                            arm_mod(&mut radio, &app);
+                            acc.clear();
+                        }
+                        let msg = alloc::format!(
+                            "{} {}dBm \u{b7} no edges (wrong mod?)",
+                            PRESETS[app.rx_preset].name, rssi
+                        );
+                        screen.status_line(&msg, false, "hold fob \u{b7} ` back");
+                        continue;
+                    }
+
                     for x in data.iter_mut() {
                         *x = PulseCode::default();
                     }
@@ -626,6 +648,26 @@ fn main() -> ! {
             delay.delay_micros(8000);
         }
     }
+}
+
+/// Sample GDO0 (GPIO5 — the CC1101 async data line the RMT reads) for ~5 ms.
+/// Returns true if the line changed level at least once (a real modulated signal),
+/// false if it held steady. A steady line means a blocking RMT receive would wait
+/// forever for an idle gap (the classic case: an OOK preset demodulating a
+/// constant-amplitude FSK carrier). Reads the GPIO input register directly so it
+/// never disturbs the RMT's ownership of the pin.
+fn gdo0_has_edges(delay: &Delay) -> bool {
+    const GPIO_IN_REG: *const u32 = 0x6000_403C as *const u32; // ESP32-S3 GPIO_IN (pins 0..31)
+    const GDO0_MASK: u32 = 1 << 5; // GPIO5
+    let first = unsafe { core::ptr::read_volatile(GPIO_IN_REG) } & GDO0_MASK;
+    for _ in 0..250 {
+        delay.delay_micros(20); // ~5 ms total
+        let now = unsafe { core::ptr::read_volatile(GPIO_IN_REG) } & GDO0_MASK;
+        if now != first {
+            return true;
+        }
+    }
+    false
 }
 
 /// Decode a whole accumulated transmission the way the proven round-trip does
