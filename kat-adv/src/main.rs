@@ -440,7 +440,7 @@ fn main() -> ! {
     // We append every read while the carrier is up, then decode the WHOLE stream with
     // process_signal_stream when it drops — exactly the proven round-trip path.
     let mut acc: Vec<LevelDuration> = Vec::with_capacity(4096);
-    const ACC_MAX: usize = 2048; // safety cap: plenty of frames, keeps decode latency low
+    const ACC_MAX: usize = 1200; // decode/advance every ~1200 pulses: many frames, snappy
 
     loop {
         if dirty {
@@ -550,13 +550,20 @@ fn main() -> ! {
                         PRESETS[app.rx_preset].name, rssi, acc.len(), app.rx_bursts
                     );
                     screen.status_line(&msg, false, "hold fob \u{b7} ` back");
-                    // Safety: decode + clear if a transmission runs very long, so memory
-                    // stays bounded and we don't miss a decodable early frame.
+                    // Full chunk: decode it under the current preset, then clear. If it
+                    // didn't decode and we're auto-cycling, advance the modulation now —
+                    // otherwise a continuous carrier (ambient noise, or a held fob) that
+                    // never drops below squelch would pin us on one preset forever.
                     if acc.len() >= ACC_MAX {
-                        if decode_stream(&mut app, &mut registry, &acc, hz) {
-                            dirty = true;
-                        }
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz);
                         acc.clear();
+                        if got {
+                            dirty = true;
+                        } else if app.auto {
+                            app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
+                            app.rx_preset = AUTO_SCAN[app.auto_i];
+                            arm_mod(&mut radio, &app);
+                        }
                     }
                 } else {
                     // --- Carrier dropped. If we accumulated a transmission, decode the
