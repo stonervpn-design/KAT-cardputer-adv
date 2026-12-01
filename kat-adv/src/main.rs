@@ -315,6 +315,7 @@ fn main() -> ! {
     );
     radio.reset(|us| delay.delay_micros(us));
     let v_hydra = radio.version();
+    println!("probe Hydra(CS13) v=0x{v_hydra:02X}");
 
     let (mut radio, mut channel, version, board) = if is_cc(v_hydra) {
         let ch: RxChan = rmt.channel4.configure_rx(&rx_cfg).unwrap().with_pin(p.GPIO5);
@@ -333,6 +334,7 @@ fn main() -> ! {
         );
         radio2.reset(|us| delay.delay_micros(us));
         let v_hat = radio2.version();
+        println!("probe M5CAP(CS5) v=0x{v_hat:02X}");
         let ch: RxChan = rmt.channel4.configure_rx(&rx_cfg).unwrap().with_pin(p.GPIO15);
         (radio2, ch, v_hat, if is_cc(v_hat) { "M5CAP" } else { "none" })
     };
