@@ -52,6 +52,7 @@ use esp_println::println;
 use kat_core::{
     protocols::{Decode, DecodedSignal, ProtocolDecoder, ProtocolRegistry},
     radio::preset::{AM270, AM650, F2, F3, F4, FM12K, FM20K, FM238, FM476, HONDA1},
+    radio::LevelDuration,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -433,6 +434,13 @@ fn main() -> ! {
             FREQS[app.freq].1, PRESETS[app.rx_preset].name, radio.marcstate(), radio.in_rx());
     }
     let mut dirty = true;
+    // Pulse accumulator: a 2-FSK fob transmits a continuous carrier (no RF silence),
+    // so the CC1101 streams data the whole time and a single 256-code RMT read only
+    // ever grabs a truncated mid-slice (p256 = buffer full, never a framed burst).
+    // We append every read while the carrier is up, then decode the WHOLE stream with
+    // process_signal_stream when it drops — exactly the proven round-trip path.
+    let mut acc: Vec<LevelDuration> = Vec::with_capacity(4096);
+    const ACC_MAX: usize = 2048; // safety cap: plenty of frames, keeps decode latency low
 
     loop {
         if dirty {
@@ -520,41 +528,52 @@ fn main() -> ! {
                         }
                     };
                     app.rx_bursts = app.rx_bursts.wrapping_add(1);
-                    if count > app.rx_pmax {
-                        app.rx_pmax = count;
-                    }
-                    // (no per-burst serial print — standalone, it would block the
-                    // JTAG-serial FIFO and freeze; see the hot-loop note in ingest.)
-                    if collect(&mut app, &mut registry, &data, count, hz) {
-                        app.switch_ctr = 0;
-                        dirty = true; // a capture arrived: full redraw to show it
-                    } else {
-                        let msg = alloc::format!(
-                            "{} {}dBm CARRIER p{} #{}",
-                            PRESETS[app.rx_preset].name, rssi, count, app.rx_bursts
-                        );
-                        screen.status_line(&msg, false, "hold fob \u{b7} ` back");
-                        // Carrier but no decode: sweep modulation fast to try each
-                        // against the repeating frames.
-                        if app.auto {
-                            app.switch_ctr = app.switch_ctr.wrapping_add(1);
-                            if app.switch_ctr >= AUTO_DWELL_FAST {
-                                app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
-                                app.rx_preset = AUTO_SCAN[app.auto_i];
-                                // Reset decoder state when changing modulation: each
-                                // preset feeds the decoders wrong-mod garbage, so a
-                                // clean slate lets the matching decoder sync when its
-                                // preset comes up. (Dwell is 6 bursts, so a full frame
-                                // still fits within a preset's window.)
-                                registry.reset();
-                                arm_mod(&mut radio, &app);
-                                app.switch_ctr = 0;
-                            }
+                    // Append this read's pulses to the accumulator (whole transmission).
+                    for i in 0..count {
+                        let code = data[i];
+                        let l1 = code.length1();
+                        if l1 == 0 {
+                            break;
                         }
+                        acc.push(LevelDuration::new(matches!(code.level1(), Level::High), l1 as u32));
+                        let l2 = code.length2();
+                        if l2 == 0 {
+                            break;
+                        }
+                        acc.push(LevelDuration::new(matches!(code.level2(), Level::High), l2 as u32));
+                    }
+                    if acc.len() > app.rx_pmax {
+                        app.rx_pmax = acc.len();
+                    }
+                    let msg = alloc::format!(
+                        "{} {}dBm CAPTURING p{} #{}",
+                        PRESETS[app.rx_preset].name, rssi, acc.len(), app.rx_bursts
+                    );
+                    screen.status_line(&msg, false, "hold fob \u{b7} ` back");
+                    // Safety: decode + clear if a transmission runs very long, so memory
+                    // stays bounded and we don't miss a decodable early frame.
+                    if acc.len() >= ACC_MAX {
+                        if decode_stream(&mut app, &mut registry, &acc, hz) {
+                            dirty = true;
+                        }
+                        acc.clear();
                     }
                 } else {
-                    // --- Quiet band: do NOT capture (noise would flood the RMT).
-                    // Stay responsive and show an idle meter now and then. ---
+                    // --- Carrier dropped. If we accumulated a transmission, decode the
+                    // whole stream now (process_signal_stream: reset→feed all→flush). ---
+                    if !acc.is_empty() {
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz);
+                        acc.clear();
+                        if got {
+                            dirty = true; // a capture arrived: full redraw to show it
+                        } else if app.auto {
+                            // Nothing decoded this press: try the next modulation next time.
+                            app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
+                            app.rx_preset = AUTO_SCAN[app.auto_i];
+                            arm_mod(&mut radio, &app);
+                        }
+                    }
+                    // Stay responsive and show an idle meter now and then.
                     app.idle_ticks = app.idle_ticks.wrapping_add(1);
                     if app.idle_ticks % 64 == 0 {
                         let msg = alloc::format!(
@@ -574,40 +593,16 @@ fn main() -> ! {
     }
 }
 
-/// Feed one RMT burst to the registry; push any decodes as captures. Returns
-/// true if the view changed.
-fn collect(
+/// Decode a whole accumulated transmission the way the proven round-trip does
+/// (`process_signal_stream`: reset → feed every pulse → flush), then push any
+/// decodes as captures. Returns true if a capture was added.
+fn decode_stream(
     app: &mut App,
     registry: &mut ProtocolRegistry,
-    data: &[PulseCode],
-    count: usize,
+    pulses: &[LevelDuration],
     hz: u32,
 ) -> bool {
-    let mut got = false;
-    // Mirror ProtocolRegistry::process_signal_stream (the proven round-trip path):
-    // reset -> feed the whole burst -> flush. Each RMT burst is one idle-bounded
-    // frame, so a clean slate per burst lets every decoder sync on it exactly as the
-    // round-trip does. Without this, stale state from a prior/partial burst (manual
-    // mode never switched presets, so it never reset) blocked all later decodes.
-    registry.reset();
-    for i in 0..count {
-        let code = data[i];
-        let l1 = code.length1();
-        if l1 == 0 {
-            break;
-        }
-        got |= ingest(app, registry.feed(matches!(code.level1(), Level::High), l1 as u32, hz));
-        let l2 = code.length2();
-        if l2 == 0 {
-            break;
-        }
-        got |= ingest(app, registry.feed(matches!(code.level2(), Level::High), l2 as u32, hz));
-    }
-    if count > 0 {
-        got |= ingest(app, registry.feed(false, 30_000, hz)); // terminating gap
-        got |= ingest(app, registry.flush()); // emit flush-only protocols (PSA/Fiat/Merc/…)
-    }
-    got
+    ingest(app, registry.process_signal_stream(pulses, hz))
 }
 
 /// Turn a burst's decodes into captures (deduped). Returns true if any were added.
