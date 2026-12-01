@@ -41,7 +41,7 @@ use esp_hal::{
     gpio::{AnyPin, Flex, Level, Output, OutputConfig},
     main,
     rmt::{PulseCode, Rmt, RxChannelConfig, RxChannelCreator},
-    rtc_cntl::{Rtc, RwdtStage},
+    rtc_cntl::{Rtc, Rwdt, RwdtStage},
     spi::{
         master::{Config as SpiConfig, Spi},
         Mode,
@@ -578,8 +578,12 @@ fn main() -> ! {
                         }
                     };
                     app.rx_bursts = app.rx_bursts.wrapping_add(1);
-                    // Append this read's pulses to the accumulator (whole transmission).
+                    // Append this read's pulses to the accumulator (whole transmission),
+                    // but stop at ACC_MAX so the decode that follows stays bounded/fast.
                     for i in 0..count {
+                        if acc.len() >= ACC_MAX {
+                            break;
+                        }
                         let code = data[i];
                         let l1 = code.length1();
                         if l1 == 0 {
@@ -605,7 +609,7 @@ fn main() -> ! {
                     // otherwise a continuous carrier (ambient noise, or a held fob) that
                     // never drops below squelch would pin us on one preset forever.
                     if acc.len() >= ACC_MAX {
-                        let got = decode_stream(&mut app, &mut registry, &acc, hz);
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz, &mut rtc.rwdt);
                         acc.clear();
                         if got {
                             dirty = true;
@@ -619,7 +623,7 @@ fn main() -> ! {
                     // --- Carrier dropped. If we accumulated a transmission, decode the
                     // whole stream now (process_signal_stream: reset→feed all→flush). ---
                     if !acc.is_empty() {
-                        let got = decode_stream(&mut app, &mut registry, &acc, hz);
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz, &mut rtc.rwdt);
                         acc.clear();
                         if got {
                             dirty = true; // a capture arrived: full redraw to show it
@@ -671,15 +675,33 @@ fn gdo0_has_edges(delay: &Delay) -> bool {
 }
 
 /// Decode a whole accumulated transmission the way the proven round-trip does
-/// (`process_signal_stream`: reset → feed every pulse → flush), then push any
-/// decodes as captures. Returns true if a capture was added.
+/// (reset → feed every pulse → flush), then push any decodes as captures. Returns
+/// true if a capture was added.
+///
+/// Unlike kat-core's `process_signal_stream`, this runs the feed loop here so it can
+/// pet the watchdog as it goes: feeding ~N hundred pulses to all 155 decoders can
+/// take a couple of seconds (crypto-capable decoders do real work), which would
+/// otherwise trip the 4 s watchdog mid-decode and reboot ("rebooted capturing Kia").
 fn decode_stream(
     app: &mut App,
     registry: &mut ProtocolRegistry,
     pulses: &[LevelDuration],
     hz: u32,
+    wdt: &mut Rwdt,
 ) -> bool {
-    ingest(app, registry.process_signal_stream(pulses, hz))
+    registry.reset();
+    wdt.feed();
+    let mut got = false;
+    for (i, p) in pulses.iter().enumerate() {
+        got |= ingest(app, registry.feed(p.level, p.duration_us, hz));
+        if i & 31 == 0 {
+            wdt.feed(); // pet the watchdog every 32 pulses through the decode
+        }
+    }
+    wdt.feed();
+    got |= ingest(app, registry.flush());
+    wdt.feed();
+    got
 }
 
 /// Turn a burst's decodes into captures (deduped). Returns true if any were added.
