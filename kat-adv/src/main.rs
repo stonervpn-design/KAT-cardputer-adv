@@ -350,13 +350,13 @@ fn main() -> ! {
         next_id: 1,
         sel: 0,
         scroll: 0,
-        rx_on: cc_ok, // auto-start receiving so it's listening without pressing r
+        rx_on: false, // KAT-style: idle at boot, press r to start receiving
         freq: DEFAULT_FREQ,
         preset: DEFAULT_PRESET,
         sort: Sort::Arrival,
         filter: None,
         filter_buf: String::new(),
-        status: if cc_ok { "Receiving 433.92 auto AM/FM".to_string() } else { "WARN: no CC1101 detected".to_string() },
+        status: if cc_ok { "Press r to receive".to_string() } else { "WARN: no CC1101 detected".to_string() },
         status_err: !cc_ok,
         screen: ScreenId::List,
         menu_sel: 0,
@@ -507,10 +507,10 @@ fn main() -> ! {
                     app.idle_ticks = app.idle_ticks.wrapping_add(1);
                     if app.idle_ticks % 64 == 0 {
                         let msg = alloc::format!(
-                            "idle {} {}dBm - press a remote",
+                            "RX {} {}dBm \u{b7} hold a remote",
                             PRESETS[app.rx_preset].name, rssi
                         );
-                        screen.status_line(&msg, false, "j/k \u{b7} / \u{b7} f \u{b7} Tab \u{b7} ?");
+                        screen.status_line(&msg, false, "r stop \u{b7} / \u{b7} f \u{b7} Tab \u{b7} ?");
                     }
                     delay.delay_micros(4000);
                 }
