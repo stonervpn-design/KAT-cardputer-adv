@@ -248,7 +248,16 @@ impl App {
 
     fn push(&mut self, c: Capture) {
         // KAT ignore_duplicates: drop an identical decode already in the list.
-        if self.captures.iter().any(|e| e.name == c.name && e.data == c.data) {
+        // Keyed on the changing fields too (serial/counter/button): a rolling-code
+        // fob whose payload lives in counter (Kia/Ford/…) keeps the same `data`
+        // each press, so data-only dedup would hide every repeat press.
+        if self.captures.iter().any(|e| {
+            e.name == c.name
+                && e.data == c.data
+                && e.serial == c.serial
+                && e.counter == c.counter
+                && e.button == c.button
+        }) {
             return;
         }
         if self.captures.len() >= MAX_CAPTURES {
@@ -501,9 +510,12 @@ fn main() -> ! {
                             if app.switch_ctr >= AUTO_DWELL_FAST {
                                 app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
                                 app.rx_preset = AUTO_SCAN[app.auto_i];
-                                // No registry.reset() on a mod switch: the per-burst
-                                // terminating gap already ends each frame, and
-                                // resetting wiped partial frames before they finished.
+                                // Reset decoder state when changing modulation: each
+                                // preset feeds the decoders wrong-mod garbage, so a
+                                // clean slate lets the matching decoder sync when its
+                                // preset comes up. (Dwell is 6 bursts, so a full frame
+                                // still fits within a preset's window.)
+                                registry.reset();
                                 arm_mod(&mut radio, &app);
                                 app.switch_ctr = 0;
                             }
@@ -567,6 +579,13 @@ fn ingest(app: &mut App, decs: Vec<Decode>) -> bool {
     for (name, sig) in decs {
         // (no serial println per decode — a flood with no host reading would block
         // the JTAG-serial FIFO and freeze the device; captures show on screen.)
+        // Tail-follow: if the user is viewing the newest row (not scrolled up to
+        // inspect an older capture), keep the view pinned to new arrivals so a fresh
+        // decode is actually visible instead of appended off the bottom of the list.
+        let was_tailing = {
+            let v = app.visible();
+            v.is_empty() || app.sel + 1 >= v.len()
+        };
         let id = app.next_id;
         let before = app.captures.len();
         app.push(Capture {
@@ -588,6 +607,11 @@ fn ingest(app: &mut App, decs: Vec<Decode>) -> bool {
             app.status = format!("Received {name}");
             app.status_err = false;
             added = true;
+            if was_tailing {
+                let n = app.visible().len();
+                app.sel = n.saturating_sub(1);
+                app.clamp(n);
+            }
         }
     }
     added
