@@ -41,11 +41,12 @@ use esp_hal::{
     gpio::{AnyPin, Flex, Level, Output, OutputConfig},
     main,
     rmt::{PulseCode, Rmt, RxChannelConfig, RxChannelCreator},
+    rtc_cntl::{Rtc, RwdtStage},
     spi::{
         master::{Config as SpiConfig, Spi},
         Mode,
     },
-    time::Rate,
+    time::{Duration, Rate},
 };
 use esp_println::println;
 
@@ -315,6 +316,12 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
     let delay = Delay::new();
 
+    // Hardware watchdog: if any single loop iteration ever wedges for >4s — a
+    // blocking RMT receive on an edgeless carrier, a decoder stuck on garbage input,
+    // an allocation stall — the chip resets itself instead of freezing dead. Enabled
+    // just before the main loop (so one-time init isn't watched) and fed each pass.
+    let mut rtc = Rtc::new(p.RTC_TIMER);
+
     println!("\n=== KAT for Cardputer-ADV (ESP32-S3) ===");
     let mut registry = ProtocolRegistry::new();
     let n_decoders = registry.names().len();
@@ -438,6 +445,10 @@ fn main() -> ! {
         println!("armed {} {} marcstate=0x{:02X} in_rx={}",
             FREQS[app.freq].1, PRESETS[app.rx_preset].name, radio.marcstate(), radio.in_rx());
     }
+    // Arm the watchdog now that all bring-up is done.
+    rtc.rwdt.set_timeout(RwdtStage::Stage0, Duration::from_millis(4000));
+    rtc.rwdt.enable();
+
     let mut dirty = true;
     // Pulse accumulator: a 2-FSK fob transmits a continuous carrier (no RF silence),
     // so the CC1101 streams data the whole time and a single 256-code RMT read only
@@ -448,6 +459,7 @@ fn main() -> ! {
     const ACC_MAX: usize = 320; // small chunk = fast preset cycling (~1 RMT read, 2-3 frames)
 
     loop {
+        rtc.rwdt.feed(); // pet the watchdog each pass; a wedged pass (>4s) reboots us
         if dirty {
             render(&mut screen, &app, version);
             dirty = false;
