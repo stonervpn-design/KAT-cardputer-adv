@@ -1,0 +1,17 @@
+[package]
+name = "kat-tx-harness"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone host crate (own workspace) so it never interferes with the esp build.
+[workspace]
+
+[dependencies]
+kat-core = { path = "../kat-core" }  # no_std+alloc lib links fine into this std bin
+
+[[bin]]
+name = "kat-tx-harness"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2

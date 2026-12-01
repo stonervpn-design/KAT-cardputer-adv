@@ -7,4 +7,10 @@
 .DS_Store
 Thumbs.db
 
+# host TX/verification harness build output + generated IQ (large, regenerable)
+/harness/target
+/harness/out
+# test-only firmware image (auto-RX + serial prints; not for standalone use)
+kat-adv-test.bin
+
 # keep the ready-to-flash image (kat-adv-esp32s3.bin) tracked

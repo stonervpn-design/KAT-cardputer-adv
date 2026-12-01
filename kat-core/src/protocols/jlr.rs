@@ -301,6 +301,8 @@ fn recover_range_fast(presses: &[(u16, [u8; 8])], lo: u64, hi: u64) -> Vec<u32> 
 /// checks they agree.
 #[cfg(target_arch = "x86_64")]
 mod aesni {
+    #[allow(unused_imports)]
+    use crate::prelude::*;
     use super::{button_name, candidate_key, fold_id, xor4};
     use core::arch::x86_64::*;
 

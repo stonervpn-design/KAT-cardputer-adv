@@ -103,7 +103,7 @@ const AUTO_SCAN: [usize; 9] = [0, 7, 8, 6, 5, 4, 3, 1, 2];
 /// Auto AM/FM dwell (receive bursts per preset) before advancing, while a carrier
 /// is present: short, so all four presets are tried against the remote's repeating
 /// frames within ~1 s of holding it.
-const AUTO_DWELL_FAST: u32 = 2;
+const AUTO_DWELL_FAST: u32 = 6;
 /// RSSI (dBm) squelch: below this it's just band noise, so we do NOT capture —
 /// otherwise a 2-FSK preset's slicer floods the RMT with continuous noise (p256),
 /// drowning the decoders and stalling the loop. We only grab+decode a burst when a
@@ -483,9 +483,8 @@ fn main() -> ! {
                     if count > app.rx_pmax {
                         app.rx_pmax = count;
                     }
-                    // NOTE: no per-burst println here — with no USB serial host
-                    // draining the JTAG-serial FIFO it blocks when full and freezes
-                    // the device. Standalone firmware must not print in the hot loop.
+                    // (no per-burst serial print — standalone, it would block the
+                    // JTAG-serial FIFO and freeze; see the hot-loop note in ingest.)
                     if collect(&mut app, &mut registry, &data, count, hz) {
                         app.switch_ctr = 0;
                         dirty = true; // a capture arrived: full redraw to show it
@@ -502,7 +501,9 @@ fn main() -> ! {
                             if app.switch_ctr >= AUTO_DWELL_FAST {
                                 app.auto_i = (app.auto_i + 1) % AUTO_SCAN.len();
                                 app.rx_preset = AUTO_SCAN[app.auto_i];
-                                registry.reset();
+                                // No registry.reset() on a mod switch: the per-burst
+                                // terminating gap already ends each frame, and
+                                // resetting wiped partial frames before they finished.
                                 arm_mod(&mut radio, &app);
                                 app.switch_ctr = 0;
                             }
@@ -564,8 +565,8 @@ fn collect(
 fn ingest(app: &mut App, decs: Vec<Decode>) -> bool {
     let mut added = false;
     for (name, sig) in decs {
-        // (no serial println per decode — see the hot-loop note above; a flood of
-        // decodes with no host reading would block the JTAG-serial FIFO.)
+        // (no serial println per decode — a flood with no host reading would block
+        // the JTAG-serial FIFO and freeze the device; captures show on screen.)
         let id = app.next_id;
         let before = app.captures.len();
         app.push(Capture {
