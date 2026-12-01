@@ -609,7 +609,8 @@ fn main() -> ! {
                     // otherwise a continuous carrier (ambient noise, or a held fob) that
                     // never drops below squelch would pin us on one preset forever.
                     if acc.len() >= ACC_MAX {
-                        let got = decode_stream(&mut app, &mut registry, &acc, hz, &mut rtc.rwdt);
+                        let pname = PRESETS[app.rx_preset].name;
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz, pname, &mut rtc.rwdt);
                         acc.clear();
                         if got {
                             dirty = true;
@@ -623,7 +624,8 @@ fn main() -> ! {
                     // --- Carrier dropped. If we accumulated a transmission, decode the
                     // whole stream now (process_signal_stream: reset→feed all→flush). ---
                     if !acc.is_empty() {
-                        let got = decode_stream(&mut app, &mut registry, &acc, hz, &mut rtc.rwdt);
+                        let pname = PRESETS[app.rx_preset].name;
+                        let got = decode_stream(&mut app, &mut registry, &acc, hz, pname, &mut rtc.rwdt);
                         acc.clear();
                         if got {
                             dirty = true; // a capture arrived: full redraw to show it
@@ -687,8 +689,13 @@ fn decode_stream(
     registry: &mut ProtocolRegistry,
     pulses: &[LevelDuration],
     hz: u32,
+    preset_name: &str,
     wdt: &mut Rwdt,
 ) -> bool {
+    // Only run decoders that can match the modulation we captured under — ~5x fewer
+    // than all 155, so decode is fast, and no wrong-modulation garbage reaches a
+    // decoder that might loop/over-allocate on it.
+    registry.enable_for_preset(preset_name);
     registry.reset();
     wdt.feed();
     let mut got = false;

@@ -286,6 +286,11 @@ pub type Decode = (String, DecodedSignal);
 /// The registered decoders.
 pub struct ProtocolRegistry {
     decoders: Vec<Box<dyn ProtocolDecoder>>,
+    /// Per-decoder enable mask (all true by default). A live receiver can narrow this
+    /// to just the decoders matching the active radio preset so it doesn't feed a
+    /// whole burst to 155 decoders — far faster, and it keeps wrong-modulation garbage
+    /// away from decoders that could misbehave on it.
+    enabled: Vec<bool>,
 }
 
 impl Default for ProtocolRegistry {
@@ -453,13 +458,43 @@ impl ProtocolRegistry {
             Box::new(fiat_multi::FiatMultiDecoder::new()),
             Box::new(hyundai::HyundaiDecoder::new()),
         ];
-        Self { decoders }
+        let enabled = vec![true; decoders.len()];
+        Self { decoders, enabled }
     }
 
-    /// Feed one pulse to every decoder on `frequency`; collect the frames.
+    /// Enable every decoder (the default).
+    pub fn enable_all(&mut self) {
+        for e in self.enabled.iter_mut() {
+            *e = true;
+        }
+    }
+
+    /// Narrow the active set to decoders whose protocol declares `preset_name` among
+    /// its presets in `info` (decoders with no preset metadata stay enabled, so nothing
+    /// is lost by accident). Lets a live receiver decode only the modulations that can
+    /// possibly match the radio's current preset.
+    pub fn enable_for_preset(&mut self, preset_name: &str) {
+        let decoders = &self.decoders;
+        let enabled = &mut self.enabled;
+        for (i, d) in decoders.iter().enumerate() {
+            enabled[i] = match info::lookup(d.name()) {
+                Some(inf) => {
+                    inf.presets.is_empty() || inf.presets.iter().any(|p| p.name == preset_name)
+                }
+                None => true,
+            };
+        }
+    }
+
+    /// Feed one pulse to every enabled decoder on `frequency`; collect the frames.
     pub fn feed(&mut self, level: bool, duration_us: u32, frequency: u32) -> Vec<Decode> {
         let mut out = Vec::new();
-        for d in self.decoders.iter_mut() {
+        let decoders = &mut self.decoders;
+        let enabled = &self.enabled;
+        for (i, d) in decoders.iter_mut().enumerate() {
+            if !enabled[i] {
+                continue;
+            }
             if !frequency_supported(d.supported_frequencies(), frequency) {
                 continue;
             }
@@ -499,7 +534,12 @@ impl ProtocolRegistry {
     /// each burst or those protocols never surface.
     pub fn flush(&mut self) -> Vec<Decode> {
         let mut out = Vec::new();
-        for d in self.decoders.iter_mut() {
+        let decoders = &mut self.decoders;
+        let enabled = &self.enabled;
+        for (i, d) in decoders.iter_mut().enumerate() {
+            if !enabled[i] {
+                continue;
+            }
             if let Some(sig) = d.flush() {
                 let name = sig
                     .protocol_display_name
